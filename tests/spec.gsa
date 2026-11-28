@@ -9,6 +9,7 @@ use sys.proc.exit
 
 use duckdb.duckdb.{
     ColBool, ColInt64, ColFloat, ColString,
+    checkedColRows64,
     openMemory, closeDb, connect, disconnect,
     exec, query, prepare, bindInt64, bindFloat, bindStr, execPrepared, closeStmt, closeResult,
     resRowCount, resColCount, resColName, resColKind, resIsNull,
@@ -121,16 +122,34 @@ def repeatStr(chunk: String, times: Int): String = {
     bufToString(b)
 }
 
-verified def verifyDslContractSql(): Bool = {
+verified def verifyDslContractSql(): Bool
+    ensures r -> r
+= {
     let q = fromTable("o\"rder")
         |> filter(eq(col("sym"), litStr("O'Reilly")))
         |> select([col("sym")])
         |> limit(5);
-    strLen(toSql(q)) > 0
+    let q2 = fromTable("a\"b") |> select([litStr("a'b")]);
+    strLen(toSql(q)) > 0 && strLen(toSql(q2)) > 0 && strLen(renderExpr(litStr("a'b"))) >= 0
+}
+
+verified def verifyCheckedColRowsBounds(): Bool
+    ensures r -> r
+= {
+    let r0 = checkedColRows64(intToI64(-5));
+    let rMid = checkedColRows64(intToI64(268435456));
+    let rMax = checkedColRows64(intToI64(2147483647));
+    let rOver = checkedColRows64(intToI64(2147483647) + intToI64(1));
+    let ok0 = match r0 { Ok(v) -> v == 0, Err(_) -> false };
+    let okMid = match rMid { Ok(v) -> v == 268435456, Err(_) -> false };
+    let okMax = match rMax { Ok(v) -> v == 2147483647, Err(_) -> false };
+    let okOver = match rOver { Ok(_) -> false, Err(_) -> true };
+    ok0 && okMid && okMax && okOver
 }
 
 def testContractsRegression(): Result Void String = {
     assertTrue("verified DSL contract SQL", verifyDslContractSql())?;
+    assertTrue("verified checkedColRows64 bounds (268435456, 2147483647, overflow)", verifyCheckedColRowsBounds())?;
     let q = fromTable("o\"rder")
         |> filter(eq(col("sym"), litStr("O'Reilly")))
         |> select([col("sym")])

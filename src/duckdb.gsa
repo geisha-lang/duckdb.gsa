@@ -4,6 +4,9 @@
 
 use std.result.{Result, Ok, Err}
 use std.buf.{StringBuf, bufNew, bufPushStr, bufPushByte, bufToString}
+use sys.io.eprintLn
+
+extern "exit" def c_duck_exit(code: Int): Void
 
 extern "gs_duck_open" def c_duck_open(path: String): Int64
 extern "gs_duck_close" def c_duck_close(db: Int64): Int
@@ -71,15 +74,21 @@ verified def mapDuckColKind(k: Int): ColKind
   else if (k == 3) ColFloat
   else ColString
 
-verified def clampNonNegInt(n: Int): Int
-    ensures r -> r >= 0 && (n >= 0 ==> r == n) && (n < 0 ==> r == 0)
-= if (n >= 0) n else 0
+pub verified def checkedColRows64(n64: Int64): Result Int String
+    ensures r -> match r {
+        Ok(v) -> v >= 0
+            && (n64 <= intToI64(0) ==> v == 0)
+            && (n64 > intToI64(0) ==> (n64 <= intToI64(2147483647) && intToI64(v) == n64)),
+        Err(_) -> n64 > intToI64(2147483647),
+    }
+= if (n64 <= intToI64(0)) Ok(0)
+  else if (n64 > intToI64(2147483647)) Err("duckdb: column row count exceeds Int.MAX")
+  else Ok(i64ToInt(n64))
 
-verified def clampColRows64(n64: Int64): Int
-    ensures r -> 0 <= r && r <= 268435455
-= if (n64 <= intToI64(0)) 0
-  else if (n64 > intToI64(268435455)) 268435455
-  else i64ToInt(n64)
+verified def bulkCopyCap(n: Int): Int
+    requires n >= 0
+    ensures r -> 0 <= r && r <= 268435455 && r <= n
+= if (n <= 268435455) n else 268435455
 
 verified def clampCopyCount(copied: Int, capacity: Int): Int
     requires capacity >= 0
@@ -232,13 +241,20 @@ pub def resColCopyI64Ptr(res: QueryResult, col: Int, dst: Ptr, maxRows: Int64): 
     QueryResult(h) -> c_duck_res_copy_i64(h, col, dst, maxRows),
 }
 
+def resolveColRowCount(res: QueryResult): Int = match checkedColRows64(resRowCount(res)) {
+    Ok(v) -> v,
+    Err(msg) -> { eprintLn(msg); c_duck_exit(1); 0 },
+}
+
 pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
-    let n = clampColRows64(resRowCount(res));
+    let rawN = resolveColRowCount(res);
+    let n = if (rawN >= 0) rawN else 0;
     let arr = arrayNew(n, 0.0);
     if (n > 0) {
-        let buf = ptrAllocBytes(n * 8);
-        let rawCopied = i64ToInt(resColCopyF64Ptr(res, col, buf, intToI64(n)));
-        let copied = clampCopyCount(rawCopied, n);
+        let bulk = bulkCopyCap(n);
+        let buf = ptrAllocBytes(bulk * 8);
+        let rawCopied = i64ToInt(resColCopyF64Ptr(res, col, buf, intToI64(bulk)));
+        let copied = clampCopyCount(rawCopied, bulk);
         let i = cellNew(0);
         while (cellGet(i) < copied)
             invariant 0 <= cellGet(i) && cellGet(i) <= copied
@@ -248,18 +264,29 @@ pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
             let idx = cellGet(i);
             arraySet(arr, idx, ptrReadF64Le(buf, idx * 8));
             cellSet(i, idx + 1)
+        };
+        let rem = cellNew(copied);
+        while (cellGet(rem) < n)
+            invariant copied <= cellGet(rem) && cellGet(rem) <= n
+            invariant arrayLen(arr) == n
+        {
+            let idx = cellGet(rem);
+            arraySet(arr, idx, resGetFloat(res, col, intToI64(idx)));
+            cellSet(rem, idx + 1)
         }
     } else ();
     arr
 }
 
 pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
-    let n = clampColRows64(resRowCount(res));
+    let rawN = resolveColRowCount(res);
+    let n = if (rawN >= 0) rawN else 0;
     let arr = arrayNew(n, intToI64(0));
     if (n > 0) {
-        let buf = ptrAllocBytes(n * 8);
-        let rawCopied = i64ToInt(resColCopyI64Ptr(res, col, buf, intToI64(n)));
-        let copied = clampCopyCount(rawCopied, n);
+        let bulk = bulkCopyCap(n);
+        let buf = ptrAllocBytes(bulk * 8);
+        let rawCopied = i64ToInt(resColCopyI64Ptr(res, col, buf, intToI64(bulk)));
+        let copied = clampCopyCount(rawCopied, bulk);
         let i = cellNew(0);
         while (cellGet(i) < copied)
             invariant 0 <= cellGet(i) && cellGet(i) <= copied
@@ -269,13 +296,23 @@ pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
             let idx = cellGet(i);
             arraySet(arr, idx, ptrReadI64Le(buf, idx * 8));
             cellSet(i, idx + 1)
+        };
+        let rem = cellNew(copied);
+        while (cellGet(rem) < n)
+            invariant copied <= cellGet(rem) && cellGet(rem) <= n
+            invariant arrayLen(arr) == n
+        {
+            let idx = cellGet(rem);
+            arraySet(arr, idx, resGetInt64(res, col, intToI64(idx)));
+            cellSet(rem, idx + 1)
         }
     } else ();
     arr
 }
 
 pub def resColToStrArray(res: QueryResult, col: Int): MutArray String = {
-    let n = clampColRows64(resRowCount(res));
+    let rawN = resolveColRowCount(res);
+    let n = if (rawN >= 0) rawN else 0;
     let arr = arrayNew(n, "");
     let i = cellNew(0);
     while (cellGet(i) < n)
