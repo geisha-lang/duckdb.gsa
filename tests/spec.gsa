@@ -83,6 +83,26 @@ def testSqlAndPrepared(): Result Void String = {
     let syms = resColToStrArray(res, 1);
     assertTrue("syms len == 3", arrayLen(syms) == 3)?;
     assertTrue("bulk str col[2]", arrayGet(syms, 2) == "SOLUSDT")?;
+
+    // Out-of-bounds column index must preserve pre-filled 0.0 / 0i64 (never overwrite with NaN)
+    let oobNegF = resColToFloatArray(res, -1);
+    assertTrue("oob col -1 float len == 3", arrayLen(oobNegF) == 3)?;
+    assertTrue(
+        "oob col -1 floats all 0.0",
+        arrayGet(oobNegF, 0) == 0.0 && arrayGet(oobNegF, 1) == 0.0 && arrayGet(oobNegF, 2) == 0.0
+    )?;
+    let oobHiF = resColToFloatArray(res, resColCount(res));
+    assertTrue("oob col ncols float len == 3", arrayLen(oobHiF) == 3)?;
+    assertTrue(
+        "oob col ncols floats all 0.0",
+        arrayGet(oobHiF, 0) == 0.0 && arrayGet(oobHiF, 1) == 0.0 && arrayGet(oobHiF, 2) == 0.0
+    )?;
+    let oobNegI = resColToInt64Array(res, -1);
+    assertTrue("oob col -1 i64 len == 3", arrayLen(oobNegI) == 3)?;
+    assertTrue(
+        "oob col -1 i64s all 0",
+        arrayGet(oobNegI, 0) == intToI64(0) && arrayGet(oobNegI, 1) == intToI64(0) && arrayGet(oobNegI, 2) == intToI64(0)
+    )?;
     closeResult(res);
 
     // Parquet round-trip + Query DSL (zero raw SQL!)

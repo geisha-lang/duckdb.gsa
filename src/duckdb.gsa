@@ -250,7 +250,7 @@ pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
     let rawN = resolveColRowCount(res);
     let n = if (rawN >= 0) rawN else 0;
     let arr = arrayNew(n, 0.0);
-    if (n > 0) {
+    if (n > 0 && 0 <= col && col < resColCount(res)) {
         let bulk = bulkCopyCap(n);
         let buf = ptrAllocBytes(bulk * 8);
         let rawCopied = i64ToInt(resColCopyF64Ptr(res, col, buf, intToI64(bulk)));
@@ -265,15 +265,17 @@ pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
             arraySet(arr, idx, ptrReadF64Le(buf, idx * 8));
             cellSet(i, idx + 1)
         };
-        let rem = cellNew(copied);
-        while (cellGet(rem) < n)
-            invariant copied <= cellGet(rem) && cellGet(rem) <= n
-            invariant arrayLen(arr) == n
-        {
-            let idx = cellGet(rem);
-            arraySet(arr, idx, resGetFloat(res, col, intToI64(idx)));
-            cellSet(rem, idx + 1)
-        }
+        if (n > bulk && copied == bulk) {
+            let rem = cellNew(bulk);
+            while (cellGet(rem) < n)
+                invariant bulk <= cellGet(rem) && cellGet(rem) <= n
+                invariant arrayLen(arr) == n
+            {
+                let idx = cellGet(rem);
+                arraySet(arr, idx, resGetFloat(res, col, intToI64(idx)));
+                cellSet(rem, idx + 1)
+            }
+        } else ()
     } else ();
     arr
 }
@@ -282,7 +284,7 @@ pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
     let rawN = resolveColRowCount(res);
     let n = if (rawN >= 0) rawN else 0;
     let arr = arrayNew(n, intToI64(0));
-    if (n > 0) {
+    if (n > 0 && 0 <= col && col < resColCount(res)) {
         let bulk = bulkCopyCap(n);
         let buf = ptrAllocBytes(bulk * 8);
         let rawCopied = i64ToInt(resColCopyI64Ptr(res, col, buf, intToI64(bulk)));
@@ -297,15 +299,17 @@ pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
             arraySet(arr, idx, ptrReadI64Le(buf, idx * 8));
             cellSet(i, idx + 1)
         };
-        let rem = cellNew(copied);
-        while (cellGet(rem) < n)
-            invariant copied <= cellGet(rem) && cellGet(rem) <= n
-            invariant arrayLen(arr) == n
-        {
-            let idx = cellGet(rem);
-            arraySet(arr, idx, resGetInt64(res, col, intToI64(idx)));
-            cellSet(rem, idx + 1)
-        }
+        if (n > bulk && copied == bulk) {
+            let rem = cellNew(bulk);
+            while (cellGet(rem) < n)
+                invariant bulk <= cellGet(rem) && cellGet(rem) <= n
+                invariant arrayLen(arr) == n
+            {
+                let idx = cellGet(rem);
+                arraySet(arr, idx, resGetInt64(res, col, intToI64(idx)));
+                cellSet(rem, idx + 1)
+            }
+        } else ()
     } else ();
     arr
 }
