@@ -68,6 +68,7 @@ def testSqlAndPrepared(): Result Void String = {
     assertTrue("row 0 sym == BTCUSDT", resGetStr(res, 1, intToI64(0)) == "BTCUSDT")?;
 
     let closes = resColToFloatArray(res, 2);
+    assertTrue("closes len == 3", arrayLen(closes) == 3)?;
     assertTrue("bulk float col[0]", approxEq(arrayGet(closes, 0), 95000.5, 1.0e-9))?;
     assertTrue("bulk float col[1]", approxEq(arrayGet(closes, 1), 3200.25, 1.0e-9))?;
     // NULL -> NaN (in Geisha `==` is ordered `fcmp oeq`, so `!(v == v)` tests NaN)
@@ -75,8 +76,10 @@ def testSqlAndPrepared(): Result Void String = {
     assertTrue("bulk float col[2] is NaN", !(nanVal == nanVal))?;
 
     let tsArr = resColToInt64Array(res, 0);
+    assertTrue("tsArr len == 3", arrayLen(tsArr) == 3)?;
     assertTrue("bulk i64 col[2]", arrayGet(tsArr, 2) == intToI64(1700007200))?;
     let syms = resColToStrArray(res, 1);
+    assertTrue("syms len == 3", arrayLen(syms) == 3)?;
     assertTrue("bulk str col[2]", arrayGet(syms, 2) == "SOLUSDT")?;
     closeResult(res);
 
@@ -107,8 +110,49 @@ def testSqlAndPrepared(): Result Void String = {
     Ok(())
 }
 
+verified def verifyDslContractSql(): Bool = {
+    let q = fromTable("o\"rder")
+        |> filter(eq(col("sym"), litStr("O'Reilly")))
+        |> select([col("sym")])
+        |> limit(5);
+    strLen(toSql(q)) > 0
+}
+
+def testContractsRegression(): Result Void String = {
+    assertTrue("verified DSL contract SQL", verifyDslContractSql())?;
+    let q = fromTable("o\"rder")
+        |> filter(eq(col("sym"), litStr("O'Reilly")))
+        |> select([col("sym")])
+        |> limit(5);
+    assertTrue(
+        "DSL quoteIdent & quoteStr escaping",
+        toSql(q) == "SELECT \"sym\" FROM \"o\"\"rder\" WHERE (\"sym\" = 'O''Reilly') LIMIT 5"
+    )?;
+    let emptyLitQ = fromTable("") |> filter(eq(col(""), litStr(""))) |> select([col("")]);
+    assertTrue(
+        "DSL empty string escaping",
+        toSql(emptyLitQ) == "SELECT \"\" FROM \"\" WHERE (\"\" = '')"
+    )?;
+
+    let db = openMemory()?;
+    let conn = connect(db)?;
+    let r = query(conn, "SELECT 'a''b' AS s, 42 AS n, 1.5 AS x, TRUE AS b")?;
+    assertTrue("col 0 kind == ColString", match resColKind(r, 0) { ColString -> true, _ -> false })?;
+    assertTrue("col 1 kind == ColInt64", match resColKind(r, 1) { ColInt64 -> true, _ -> false })?;
+    assertTrue("col 2 kind == ColFloat", match resColKind(r, 2) { ColFloat -> true, _ -> false })?;
+    assertTrue("col 3 kind == ColBool", match resColKind(r, 3) { ColBool -> true, _ -> false })?;
+    closeResult(r);
+    disconnect(conn);
+    closeDb(db);
+    Ok(())
+}
+
 def main(): Void = {
     printLn("Running geisha-duckdb test suite...");
+    match testContractsRegression() {
+        Err(e) -> { eprintLn("FAIL: " + e); exit(1) },
+        Ok(_) -> (),
+    };
     match testSqlAndPrepared() {
         Err(e) -> { eprintLn("FAIL: " + e); exit(1) },
         Ok(_) -> printLn("geisha-duckdb: all tests passed!"),

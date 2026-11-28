@@ -3,7 +3,7 @@
 // Parquet/CSV/JSON queries, and bulk vectorized numeric column extraction.
 
 use std.result.{Result, Ok, Err}
-use std.buf.{bufNew, bufPushStr, bufPushByte, bufToString}
+use std.buf.{StringBuf, bufNew, bufPushStr, bufPushByte, bufToString}
 
 extern "gs_duck_open" def c_duck_open(path: String): Int64
 extern "gs_duck_close" def c_duck_close(db: Int64): Int
@@ -43,7 +43,9 @@ pub data ColKind {
     ColString,
 }
 
-def copyCString(s: String): String = {
+verified def copyCString(s: String): String
+    ensures r -> strLen(s) == 0 ==> strLen(r) == 0
+= {
     let n = strLen(s);
     if (n == 0) ""
     else {
@@ -53,9 +55,39 @@ def copyCString(s: String): String = {
     }
 }
 
+verified def selectDuckErrMsg(err: String, fallback: String): String
+    ensures r -> (strLen(err) <= 0 ==> strLen(r) == strLen(fallback))
+= if (strLen(err) > 0) copyCString(err) else fallback
+
+verified def mapDuckColKind(k: Int): ColKind
+    ensures r -> match r {
+        ColBool -> k == 1,
+        ColInt64 -> k == 2,
+        ColFloat -> k == 3,
+        ColString -> k != 1 && k != 2 && k != 3,
+    }
+= if (k == 1) ColBool
+  else if (k == 2) ColInt64
+  else if (k == 3) ColFloat
+  else ColString
+
+verified def clampNonNegInt(n: Int): Int
+    ensures r -> r >= 0 && (n >= 0 ==> r == n) && (n < 0 ==> r == 0)
+= if (n >= 0) n else 0
+
+verified def clampCopyCount(copied: Int, capacity: Int): Int
+    requires capacity >= 0
+    ensures r -> 0 <= r && r <= capacity
+        && ((0 <= copied && copied <= capacity) ==> r == copied)
+= if (copied < 0) 0 else if (copied > capacity) capacity else copied
+
+verified def isEmptyScalarResult(rows: Int64, cols: Int): Bool
+    ensures r -> r <==> (rows == intToI64(0) || cols == 0)
+= rows == intToI64(0) || cols == 0
+
 def lastDuckErr(fallback: String): String = {
     let e = c_duck_last_error();
-    if (strLen(e) > 0) copyCString(e) else fallback
+    selectDuckErrMsg(e, fallback)
 }
 
 pub def openMemory(): Result Database String = openFile(":memory:")
@@ -163,13 +195,7 @@ pub def resColName(res: QueryResult, col: Int): String = match res {
 }
 
 pub def resColKind(res: QueryResult, col: Int): ColKind = match res {
-    QueryResult(h) -> {
-        let k = c_duck_res_col_kind(h, col);
-        if (k == 1) ColBool
-        else if (k == 2) ColInt64
-        else if (k == 3) ColFloat
-        else ColString
-    },
+    QueryResult(h) -> mapDuckColKind(c_duck_res_col_kind(h, col)),
 }
 
 pub def resIsNull(res: QueryResult, col: Int, row: Int64): Bool = match res {
@@ -201,13 +227,18 @@ pub def resColCopyI64Ptr(res: QueryResult, col: Int, dst: Ptr, maxRows: Int64): 
 }
 
 pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
-    let n = i64ToInt(resRowCount(res));
+    let n = clampNonNegInt(i64ToInt(resRowCount(res)));
     let arr = arrayNew(n, 0.0);
     if (n > 0) {
         let buf = ptrAllocBytes(n * 8);
-        let copied = i64ToInt(resColCopyF64Ptr(res, col, buf, intToI64(n)));
+        let rawCopied = i64ToInt(resColCopyF64Ptr(res, col, buf, intToI64(n)));
+        let copied = clampCopyCount(rawCopied, n);
         let i = cellNew(0);
-        while (cellGet(i) < copied) {
+        while (cellGet(i) < copied)
+            invariant 0 <= cellGet(i) && cellGet(i) <= copied
+            invariant copied <= n
+            invariant arrayLen(arr) == n
+        {
             let idx = cellGet(i);
             arraySet(arr, idx, ptrReadF64Le(buf, idx * 8));
             cellSet(i, idx + 1)
@@ -217,13 +248,18 @@ pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
 }
 
 pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
-    let n = i64ToInt(resRowCount(res));
+    let n = clampNonNegInt(i64ToInt(resRowCount(res)));
     let arr = arrayNew(n, intToI64(0));
     if (n > 0) {
         let buf = ptrAllocBytes(n * 8);
-        let copied = i64ToInt(resColCopyI64Ptr(res, col, buf, intToI64(n)));
+        let rawCopied = i64ToInt(resColCopyI64Ptr(res, col, buf, intToI64(n)));
+        let copied = clampCopyCount(rawCopied, n);
         let i = cellNew(0);
-        while (cellGet(i) < copied) {
+        while (cellGet(i) < copied)
+            invariant 0 <= cellGet(i) && cellGet(i) <= copied
+            invariant copied <= n
+            invariant arrayLen(arr) == n
+        {
             let idx = cellGet(i);
             arraySet(arr, idx, ptrReadI64Le(buf, idx * 8));
             cellSet(i, idx + 1)
@@ -233,10 +269,13 @@ pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
 }
 
 pub def resColToStrArray(res: QueryResult, col: Int): MutArray String = {
-    let n = i64ToInt(resRowCount(res));
+    let n = clampNonNegInt(i64ToInt(resRowCount(res)));
     let arr = arrayNew(n, "");
     let i = cellNew(0);
-    while (cellGet(i) < n) {
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        invariant arrayLen(arr) == n
+    {
         let idx = cellGet(i);
         arraySet(arr, idx, resGetStr(res, col, intToI64(idx)));
         cellSet(i, idx + 1)
@@ -246,7 +285,7 @@ pub def resColToStrArray(res: QueryResult, col: Int): MutArray String = {
 
 pub def queryScalarInt64(conn: Connection, sql: String): Result Int64 String = {
     let r = query(conn, sql)?;
-    if (resRowCount(r) == intToI64(0) || resColCount(r) == 0) {
+    if (isEmptyScalarResult(resRowCount(r), resColCount(r))) {
         closeResult(r);
         Err("queryScalarInt64 returned empty result")
     } else {
@@ -258,7 +297,7 @@ pub def queryScalarInt64(conn: Connection, sql: String): Result Int64 String = {
 
 pub def queryScalarFloat(conn: Connection, sql: String): Result Float String = {
     let r = query(conn, sql)?;
-    if (resRowCount(r) == intToI64(0) || resColCount(r) == 0) {
+    if (isEmptyScalarResult(resRowCount(r), resColCount(r))) {
         closeResult(r);
         Err("queryScalarFloat returned empty result")
     } else {
@@ -270,7 +309,7 @@ pub def queryScalarFloat(conn: Connection, sql: String): Result Float String = {
 
 pub def queryScalarStr(conn: Connection, sql: String): Result String String = {
     let r = query(conn, sql)?;
-    if (resRowCount(r) == intToI64(0) || resColCount(r) == 0) {
+    if (isEmptyScalarResult(resRowCount(r), resColCount(r))) {
         closeResult(r);
         Err("queryScalarStr returned empty result")
     } else {
@@ -280,30 +319,46 @@ pub def queryScalarStr(conn: Connection, sql: String): Result String String = {
     }
 }
 
-def sqlQuoteLiteral(s: String): String = {
+verified def pushQuotedLiteralBytes(out: StringBuf, s: String, i: Int, n: Int): Void
+    requires 0 <= i && i <= n && n == strLen(s)
+    decreases n - i
+= if (i < n) {
+    let b = strByteAt(s, i);
+    if (b == 39) {
+        bufPushByte(out, 39);
+        bufPushByte(out, 39)
+    } else {
+        bufPushByte(out, b)
+    };
+    pushQuotedLiteralBytes(out, s, i + 1, n)
+} else ()
+
+verified def sqlQuoteLiteral(s: String): String = {
     let out = bufNew();
     bufPushByte(out, 39);
     let n = strLen(s);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let b = strByteAt(s, cellGet(i));
-        if (b == 39) {
-            bufPushByte(out, 39);
-            bufPushByte(out, 39)
-        } else {
-            bufPushByte(out, b)
-        };
-        cellSet(i, cellGet(i) + 1)
-    };
+    pushQuotedLiteralBytes(out, s, 0, n);
     bufPushByte(out, 39);
     bufToString(out)
 }
 
+verified def readParquetSql(path: String): String
+    ensures r -> strLen(r) >= 0
+= strConcat("SELECT * FROM read_parquet(", strConcat(sqlQuoteLiteral(path), ")"))
+
+verified def readCsvSql(path: String): String
+    ensures r -> strLen(r) >= 0
+= strConcat("SELECT * FROM read_csv_auto(", strConcat(sqlQuoteLiteral(path), ")"))
+
+verified def writeParquetSql(selectSql: String, path: String): String
+    ensures r -> strLen(r) >= 0
+= strConcat("COPY (", strConcat(selectSql, strConcat(") TO ", strConcat(sqlQuoteLiteral(path), " (FORMAT PARQUET, COMPRESSION ZSTD)"))))
+
 pub def readParquet(conn: Connection, path: String): Result QueryResult String =
-    query(conn, "SELECT * FROM read_parquet(" + sqlQuoteLiteral(path) + ")")
+    query(conn, readParquetSql(path))
 
 pub def readCsv(conn: Connection, path: String): Result QueryResult String =
-    query(conn, "SELECT * FROM read_csv_auto(" + sqlQuoteLiteral(path) + ")")
+    query(conn, readCsvSql(path))
 
 pub def writeParquet(conn: Connection, selectSql: String, path: String): Result Void String =
-    exec(conn, "COPY (" + selectSql + ") TO " + sqlQuoteLiteral(path) + " (FORMAT PARQUET, COMPRESSION ZSTD)")
+    exec(conn, writeParquetSql(selectSql, path))
