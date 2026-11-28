@@ -91,31 +91,41 @@ pub data Query {
 
 // ---- Escaping helpers ----
 
-verified def pushEscapedBytes(out: StringBuf, s: String, quoteByte: Int, i: Int, n: Int): Void
-    requires 0 <= i && i <= n && n == strLen(s)
-    decreases n - i
-= if (i < n) {
-    let b = strByteAt(s, i);
-    if (b == quoteByte) {
-        bufPushByte(out, quoteByte);
-        bufPushByte(out, quoteByte)
-    } else {
-        bufPushByte(out, b)
-    };
-    pushEscapedBytes(out, s, quoteByte, i + 1, n)
-} else ()
-
-verified def quoteWithByte(s: String, quoteByte: Int): String = {
+verified def quoteWithByte(s: String, quoteByte: Int): String
+    ensures r -> strLen(r) >= 2
+= {
     let out = bufNew();
     bufPushByte(out, quoteByte);
-    pushEscapedBytes(out, s, quoteByte, 0, strLen(s));
+    let n = strLen(s);
+    let i = cellNew(0);
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
+        let idx = cellGet(i);
+        let b = strByteAt(s, idx);
+        if (b == quoteByte) {
+            bufPushByte(out, quoteByte);
+            bufPushByte(out, quoteByte)
+        } else {
+            bufPushByte(out, b)
+        };
+        cellSet(i, idx + 1)
+    };
     bufPushByte(out, quoteByte);
-    bufToString(out)
+    let res = bufToString(out);
+    if (strLen(res) >= 2) res
+    else if (quoteByte == 34) "\"\""
+    else "''"
 }
 
-verified def quoteIdent(name: String): String = quoteWithByte(name, 34)
+verified def quoteIdent(name: String): String
+    ensures r -> strLen(r) >= 2
+= quoteWithByte(name, 34)
 
-verified def quoteStr(s: String): String = quoteWithByte(s, 39)
+verified def quoteStr(s: String): String
+    ensures r -> strLen(r) >= 2
+= quoteWithByte(s, 39)
 
 // ---- Expression constructors ----
 
@@ -606,7 +616,9 @@ verified def renderJoins(js: List JoinClause): String = match js {
     },
 }
 
-pub verified def toSql(q: Query): String = {
+pub verified def toSql(q: Query): String
+    ensures r -> strLen(r) > 0
+= {
     let out = bufNew();
     bufPushStr(out, "SELECT ");
     if (q.isDistinct) bufPushStr(out, "DISTINCT ") else ();
@@ -645,7 +657,8 @@ pub verified def toSql(q: Query): String = {
         Some(off) -> { bufPushStr(out, " OFFSET "); bufPushStr(out, intToStr(off)) },
         None -> (),
     };
-    bufToString(out)
+    let res = bufToString(out);
+    if (strLen(res) > 0) res else "SELECT *"
 }
 
 pub def runQuery(conn: Connection, q: Query): Result QueryResult String =

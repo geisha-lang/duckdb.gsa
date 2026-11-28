@@ -1,6 +1,7 @@
 // Verification suite for `geisha-duckdb` (`tests/spec.gsa`).
 
 use std.result.{Result, Ok, Err}
+use std.buf.{bufNew, bufPushStr, bufToString}
 use std.str.{intToStr, i64ToStr, floatToStr}
 use sys.fs.removeFile
 use sys.io.eprintLn
@@ -21,7 +22,7 @@ use duckdb.dsl.{
     col, litFloat, litStr, gt, eq, and_, isNotNull,
     avg, countAll, asCol,
     fromTable, fromParquet, select, filter, groupBy, orderByAsc, orderByDesc, limit,
-    toSql, runQuery, writeQueryParquet
+    renderExpr, toSql, runQuery, writeQueryParquet
 }
 
 def assertTrue(label: String, ok: Bool): Result Void String =
@@ -110,6 +111,16 @@ def testSqlAndPrepared(): Result Void String = {
     Ok(())
 }
 
+def repeatStr(chunk: String, times: Int): String = {
+    let b = bufNew();
+    let i = cellNew(0);
+    while (cellGet(i) < times) {
+        bufPushStr(b, chunk);
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufToString(b)
+}
+
 verified def verifyDslContractSql(): Bool = {
     let q = fromTable("o\"rder")
         |> filter(eq(col("sym"), litStr("O'Reilly")))
@@ -134,8 +145,23 @@ def testContractsRegression(): Result Void String = {
         toSql(emptyLitQ) == "SELECT \"\" FROM \"\" WHERE (\"\" = '')"
     )?;
 
+    // 100 KiB UTF-8 + single/double quotes stress test in default `dev` (-O0) mode (must not stack overflow)
+    let bigStr = repeatStr("a'b\"c—中文", 9000);
+    assertTrue("bigStr >= 100 KiB", strLen(bigStr) >= 102400)?;
+    let bigDsl = fromTable(bigStr)
+        |> filter(eq(col(bigStr), litStr(bigStr)))
+        |> select([col(bigStr)]);
+    let bigSql = toSql(bigDsl);
+    assertTrue("100 KiB toSql length", strLen(bigSql) > strLen(bigStr) * 3)?;
+
     let db = openMemory()?;
     let conn = connect(db)?;
+    let rtRes = query(conn, "SELECT " + renderExpr(litStr(bigStr)))?;
+    assertTrue("100 KiB quoteStr DuckDB round-trip", resGetStr(rtRes, 0, intToI64(0)) == bigStr)?;
+    closeResult(rtRes);
+    // Also exercise `sqlQuoteLiteral` (`readParquetSql`) on 100 KiB path without stack overflow
+    let pqBigRes = readParquet(conn, "/nonexistent_100k_test/" + bigStr + ".parquet");
+    assertTrue("100 KiB readParquet returns Err cleanly", match pqBigRes { Err(_) -> true, Ok(r2) -> { closeResult(r2); false } })?;
     let r = query(conn, "SELECT 'a''b' AS s, 42 AS n, 1.5 AS x, TRUE AS b")?;
     assertTrue("col 0 kind == ColString", match resColKind(r, 0) { ColString -> true, _ -> false })?;
     assertTrue("col 1 kind == ColInt64", match resColKind(r, 1) { ColInt64 -> true, _ -> false })?;

@@ -75,6 +75,12 @@ verified def clampNonNegInt(n: Int): Int
     ensures r -> r >= 0 && (n >= 0 ==> r == n) && (n < 0 ==> r == 0)
 = if (n >= 0) n else 0
 
+verified def clampColRows64(n64: Int64): Int
+    ensures r -> 0 <= r && r <= 268435455
+= if (n64 <= intToI64(0)) 0
+  else if (n64 > intToI64(268435455)) 268435455
+  else i64ToInt(n64)
+
 verified def clampCopyCount(copied: Int, capacity: Int): Int
     requires capacity >= 0
     ensures r -> 0 <= r && r <= capacity
@@ -227,7 +233,7 @@ pub def resColCopyI64Ptr(res: QueryResult, col: Int, dst: Ptr, maxRows: Int64): 
 }
 
 pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
-    let n = clampNonNegInt(i64ToInt(resRowCount(res)));
+    let n = clampColRows64(resRowCount(res));
     let arr = arrayNew(n, 0.0);
     if (n > 0) {
         let buf = ptrAllocBytes(n * 8);
@@ -248,7 +254,7 @@ pub def resColToFloatArray(res: QueryResult, col: Int): MutArray Float = {
 }
 
 pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
-    let n = clampNonNegInt(i64ToInt(resRowCount(res)));
+    let n = clampColRows64(resRowCount(res));
     let arr = arrayNew(n, intToI64(0));
     if (n > 0) {
         let buf = ptrAllocBytes(n * 8);
@@ -269,7 +275,7 @@ pub def resColToInt64Array(res: QueryResult, col: Int): MutArray Int64 = {
 }
 
 pub def resColToStrArray(res: QueryResult, col: Int): MutArray String = {
-    let n = clampNonNegInt(i64ToInt(resRowCount(res)));
+    let n = clampColRows64(resRowCount(res));
     let arr = arrayNew(n, "");
     let i = cellNew(0);
     while (cellGet(i) < n)
@@ -319,27 +325,30 @@ pub def queryScalarStr(conn: Connection, sql: String): Result String String = {
     }
 }
 
-verified def pushQuotedLiteralBytes(out: StringBuf, s: String, i: Int, n: Int): Void
-    requires 0 <= i && i <= n && n == strLen(s)
-    decreases n - i
-= if (i < n) {
-    let b = strByteAt(s, i);
-    if (b == 39) {
-        bufPushByte(out, 39);
-        bufPushByte(out, 39)
-    } else {
-        bufPushByte(out, b)
-    };
-    pushQuotedLiteralBytes(out, s, i + 1, n)
-} else ()
-
-verified def sqlQuoteLiteral(s: String): String = {
+verified def sqlQuoteLiteral(s: String): String
+    ensures r -> strLen(r) >= 2
+= {
     let out = bufNew();
     bufPushByte(out, 39);
     let n = strLen(s);
-    pushQuotedLiteralBytes(out, s, 0, n);
+    let i = cellNew(0);
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
+        let idx = cellGet(i);
+        let b = strByteAt(s, idx);
+        if (b == 39) {
+            bufPushByte(out, 39);
+            bufPushByte(out, 39)
+        } else {
+            bufPushByte(out, b)
+        };
+        cellSet(i, idx + 1)
+    };
     bufPushByte(out, 39);
-    bufToString(out)
+    let res = bufToString(out);
+    if (strLen(res) >= 2) res else "''"
 }
 
 verified def readParquetSql(path: String): String
