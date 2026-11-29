@@ -1,6 +1,7 @@
 // Verification suite for `geisha-duckdb` (`tests/spec.gsa`).
 
 use std.result.{Result, Ok, Err}
+use std.buf.{bufNew, bufPushStr, bufToString}
 use std.str.{intToStr, i64ToStr, floatToStr}
 use sys.fs.removeFile
 use sys.io.eprintLn
@@ -8,6 +9,7 @@ use sys.proc.exit
 
 use duckdb.duckdb.{
     ColBool, ColInt64, ColFloat, ColString,
+    checkedColRows64,
     openMemory, closeDb, connect, disconnect,
     exec, query, prepare, bindInt64, bindFloat, bindStr, execPrepared, closeStmt, closeResult,
     resRowCount, resColCount, resColName, resColKind, resIsNull,
@@ -21,7 +23,7 @@ use duckdb.dsl.{
     col, litFloat, litStr, gt, eq, and_, isNotNull,
     avg, countAll, asCol,
     fromTable, fromParquet, select, filter, groupBy, orderByAsc, orderByDesc, limit,
-    toSql, runQuery, writeQueryParquet
+    renderExpr, toSql, runQuery, writeQueryParquet
 }
 
 def assertTrue(label: String, ok: Bool): Result Void String =
@@ -68,6 +70,7 @@ def testSqlAndPrepared(): Result Void String = {
     assertTrue("row 0 sym == BTCUSDT", resGetStr(res, 1, intToI64(0)) == "BTCUSDT")?;
 
     let closes = resColToFloatArray(res, 2);
+    assertTrue("closes len == 3", arrayLen(closes) == 3)?;
     assertTrue("bulk float col[0]", approxEq(arrayGet(closes, 0), 95000.5, 1.0e-9))?;
     assertTrue("bulk float col[1]", approxEq(arrayGet(closes, 1), 3200.25, 1.0e-9))?;
     // NULL -> NaN (in Geisha `==` is ordered `fcmp oeq`, so `!(v == v)` tests NaN)
@@ -75,9 +78,31 @@ def testSqlAndPrepared(): Result Void String = {
     assertTrue("bulk float col[2] is NaN", !(nanVal == nanVal))?;
 
     let tsArr = resColToInt64Array(res, 0);
+    assertTrue("tsArr len == 3", arrayLen(tsArr) == 3)?;
     assertTrue("bulk i64 col[2]", arrayGet(tsArr, 2) == intToI64(1700007200))?;
     let syms = resColToStrArray(res, 1);
+    assertTrue("syms len == 3", arrayLen(syms) == 3)?;
     assertTrue("bulk str col[2]", arrayGet(syms, 2) == "SOLUSDT")?;
+
+    // Out-of-bounds column index must preserve pre-filled 0.0 / 0i64 (never overwrite with NaN)
+    let oobNegF = resColToFloatArray(res, -1);
+    assertTrue("oob col -1 float len == 3", arrayLen(oobNegF) == 3)?;
+    assertTrue(
+        "oob col -1 floats all 0.0",
+        arrayGet(oobNegF, 0) == 0.0 && arrayGet(oobNegF, 1) == 0.0 && arrayGet(oobNegF, 2) == 0.0
+    )?;
+    let oobHiF = resColToFloatArray(res, resColCount(res));
+    assertTrue("oob col ncols float len == 3", arrayLen(oobHiF) == 3)?;
+    assertTrue(
+        "oob col ncols floats all 0.0",
+        arrayGet(oobHiF, 0) == 0.0 && arrayGet(oobHiF, 1) == 0.0 && arrayGet(oobHiF, 2) == 0.0
+    )?;
+    let oobNegI = resColToInt64Array(res, -1);
+    assertTrue("oob col -1 i64 len == 3", arrayLen(oobNegI) == 3)?;
+    assertTrue(
+        "oob col -1 i64s all 0",
+        arrayGet(oobNegI, 0) == intToI64(0) && arrayGet(oobNegI, 1) == intToI64(0) && arrayGet(oobNegI, 2) == intToI64(0)
+    )?;
     closeResult(res);
 
     // Parquet round-trip + Query DSL (zero raw SQL!)
@@ -107,8 +132,92 @@ def testSqlAndPrepared(): Result Void String = {
     Ok(())
 }
 
+def repeatStr(chunk: String, times: Int): String = {
+    let b = bufNew();
+    let i = cellNew(0);
+    while (cellGet(i) < times) {
+        bufPushStr(b, chunk);
+        cellSet(i, cellGet(i) + 1)
+    };
+    bufToString(b)
+}
+
+verified def verifyDslContractSql(): Bool
+    ensures r -> r
+= {
+    let q = fromTable("o\"rder")
+        |> filter(eq(col("sym"), litStr("O'Reilly")))
+        |> select([col("sym")])
+        |> limit(5);
+    let q2 = fromTable("a\"b") |> select([litStr("a'b")]);
+    strLen(toSql(q)) > 0 && strLen(toSql(q2)) > 0 && strLen(renderExpr(litStr("a'b"))) >= 0
+}
+
+verified def verifyCheckedColRowsBounds(): Bool
+    ensures r -> r
+= {
+    let r0 = checkedColRows64(intToI64(-5));
+    let rMid = checkedColRows64(intToI64(268435456));
+    let rMax = checkedColRows64(intToI64(2147483647));
+    let rOver = checkedColRows64(intToI64(2147483647) + intToI64(1));
+    let ok0 = match r0 { Ok(v) -> v == 0, Err(_) -> false };
+    let okMid = match rMid { Ok(v) -> v == 268435456, Err(_) -> false };
+    let okMax = match rMax { Ok(v) -> v == 2147483647, Err(_) -> false };
+    let okOver = match rOver { Ok(_) -> false, Err(_) -> true };
+    ok0 && okMid && okMax && okOver
+}
+
+def testContractsRegression(): Result Void String = {
+    assertTrue("verified DSL contract SQL", verifyDslContractSql())?;
+    assertTrue("verified checkedColRows64 bounds (268435456, 2147483647, overflow)", verifyCheckedColRowsBounds())?;
+    let q = fromTable("o\"rder")
+        |> filter(eq(col("sym"), litStr("O'Reilly")))
+        |> select([col("sym")])
+        |> limit(5);
+    assertTrue(
+        "DSL quoteIdent & quoteStr escaping",
+        toSql(q) == "SELECT \"sym\" FROM \"o\"\"rder\" WHERE (\"sym\" = 'O''Reilly') LIMIT 5"
+    )?;
+    let emptyLitQ = fromTable("") |> filter(eq(col(""), litStr(""))) |> select([col("")]);
+    assertTrue(
+        "DSL empty string escaping",
+        toSql(emptyLitQ) == "SELECT \"\" FROM \"\" WHERE (\"\" = '')"
+    )?;
+
+    // 100 KiB UTF-8 + single/double quotes stress test in default `dev` (-O0) mode (must not stack overflow)
+    let bigStr = repeatStr("a'b\"c—中文", 9000);
+    assertTrue("bigStr >= 100 KiB", strLen(bigStr) >= 102400)?;
+    let bigDsl = fromTable(bigStr)
+        |> filter(eq(col(bigStr), litStr(bigStr)))
+        |> select([col(bigStr)]);
+    let bigSql = toSql(bigDsl);
+    assertTrue("100 KiB toSql length", strLen(bigSql) > strLen(bigStr) * 3)?;
+
+    let db = openMemory()?;
+    let conn = connect(db)?;
+    let rtRes = query(conn, "SELECT " + renderExpr(litStr(bigStr)))?;
+    assertTrue("100 KiB quoteStr DuckDB round-trip", resGetStr(rtRes, 0, intToI64(0)) == bigStr)?;
+    closeResult(rtRes);
+    // Also exercise `sqlQuoteLiteral` (`readParquetSql`) on 100 KiB path without stack overflow
+    let pqBigRes = readParquet(conn, "/nonexistent_100k_test/" + bigStr + ".parquet");
+    assertTrue("100 KiB readParquet returns Err cleanly", match pqBigRes { Err(_) -> true, Ok(r2) -> { closeResult(r2); false } })?;
+    let r = query(conn, "SELECT 'a''b' AS s, 42 AS n, 1.5 AS x, TRUE AS b")?;
+    assertTrue("col 0 kind == ColString", match resColKind(r, 0) { ColString -> true, _ -> false })?;
+    assertTrue("col 1 kind == ColInt64", match resColKind(r, 1) { ColInt64 -> true, _ -> false })?;
+    assertTrue("col 2 kind == ColFloat", match resColKind(r, 2) { ColFloat -> true, _ -> false })?;
+    assertTrue("col 3 kind == ColBool", match resColKind(r, 3) { ColBool -> true, _ -> false })?;
+    closeResult(r);
+    disconnect(conn);
+    closeDb(db);
+    Ok(())
+}
+
 def main(): Void = {
     printLn("Running geisha-duckdb test suite...");
+    match testContractsRegression() {
+        Err(e) -> { eprintLn("FAIL: " + e); exit(1) },
+        Ok(_) -> (),
+    };
     match testSqlAndPrepared() {
         Err(e) -> { eprintLn("FAIL: " + e); exit(1) },
         Ok(_) -> printLn("geisha-duckdb: all tests passed!"),

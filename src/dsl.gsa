@@ -10,7 +10,7 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
+use std.buf.{StringBuf, bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.{intToStr, i64ToStr, floatToStr}
 use std.list.listAppend
 use duckdb.duckdb.{Connection, QueryResult, query, writeParquet}
@@ -91,135 +91,267 @@ pub data Query {
 
 // ---- Escaping helpers ----
 
-def quoteIdent(name: String): String = {
+verified def quoteWithByte(s: String, quoteByte: Int): String
+    ensures r -> strLen(r) >= 2
+= {
     let out = bufNew();
-    bufPushByte(out, 34);
-    let n = strLen(name);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let b = strByteAt(name, cellGet(i));
-        if (b == 34) {
-            bufPushByte(out, 34);
-            bufPushByte(out, 34)
-        } else {
-            bufPushByte(out, b)
-        };
-        cellSet(i, cellGet(i) + 1)
-    };
-    bufPushByte(out, 34);
-    bufToString(out)
-}
-
-def quoteStr(s: String): String = {
-    let out = bufNew();
-    bufPushByte(out, 39);
+    bufPushByte(out, quoteByte);
     let n = strLen(s);
     let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let b = strByteAt(s, cellGet(i));
-        if (b == 39) {
-            bufPushByte(out, 39);
-            bufPushByte(out, 39)
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        decreases n - cellGet(i)
+    {
+        let idx = cellGet(i);
+        let b = strByteAt(s, idx);
+        if (b == quoteByte) {
+            bufPushByte(out, quoteByte);
+            bufPushByte(out, quoteByte)
         } else {
             bufPushByte(out, b)
         };
-        cellSet(i, cellGet(i) + 1)
+        cellSet(i, idx + 1)
     };
-    bufPushByte(out, 39);
-    bufToString(out)
+    bufPushByte(out, quoteByte);
+    let res = bufToString(out);
+    if (strLen(res) >= 2) res
+    else if (quoteByte == 34) "\"\""
+    else "''"
 }
+
+verified def quoteIdent(name: String): String
+    ensures r -> strLen(r) >= 2
+= quoteWithByte(name, 34)
+
+verified def quoteStr(s: String): String
+    ensures r -> strLen(r) >= 2
+= quoteWithByte(s, 39)
 
 // ---- Expression constructors ----
 
-pub def col(name: String): Expr = ECol(name)
-pub def qcol(table: String, name: String): Expr = EQualCol(table, name)
-pub def litInt(n: Int): Expr = ELitInt(intToI64(n))
-pub def litInt64(n: Int64): Expr = ELitInt(n)
-pub def litFloat(x: Float): Expr = ELitFloat(x)
-pub def litStr(s: String): Expr = ELitStr(s)
-pub def litBool(b: Bool): Expr = ELitBool(b)
-pub def litNull(): Expr = ELitNull
-pub def rawExpr(sql: String): Expr = ERaw(sql)
+pub verified def col(name: String): Expr
+    ensures r -> match r { ECol(_) -> true, _ -> false }
+= ECol(name)
 
-pub def eq(a: Expr, b: Expr): Expr = EBin("=", a, b)
-pub def neq(a: Expr, b: Expr): Expr = EBin("<>", a, b)
-pub def lt(a: Expr, b: Expr): Expr = EBin("<", a, b)
-pub def lte(a: Expr, b: Expr): Expr = EBin("<=", a, b)
-pub def gt(a: Expr, b: Expr): Expr = EBin(">", a, b)
-pub def gte(a: Expr, b: Expr): Expr = EBin(">=", a, b)
+pub verified def qcol(table: String, name: String): Expr
+    ensures r -> match r { EQualCol(_, _) -> true, _ -> false }
+= EQualCol(table, name)
 
-pub def and_(a: Expr, b: Expr): Expr = EBin("AND", a, b)
-pub def or_(a: Expr, b: Expr): Expr = EBin("OR", a, b)
-pub def not_(a: Expr): Expr = EUnary("NOT", a)
-pub def isNull(a: Expr): Expr = EPostfix(a, "IS NULL")
-pub def isNotNull(a: Expr): Expr = EPostfix(a, "IS NOT NULL")
-pub def like(a: Expr, pattern: String): Expr = EBin("LIKE", a, ELitStr(pattern))
-pub def between(x: Expr, lo: Expr, hi: Expr): Expr = EBetween(x, lo, hi)
+pub verified def litInt(n: Int): Expr
+    ensures r -> match r { ELitInt(v) -> v == intToI64(n), _ -> false }
+= ELitInt(intToI64(n))
 
-def mapStrLits(xs: List String): List Expr = match xs {
+pub verified def litInt64(n: Int64): Expr
+    ensures r -> match r { ELitInt(v) -> v == n, _ -> false }
+= ELitInt(n)
+
+pub verified def litFloat(x: Float): Expr
+    ensures r -> match r { ELitFloat(_) -> true, _ -> false }
+= ELitFloat(x)
+
+pub verified def litStr(s: String): Expr
+    ensures r -> match r { ELitStr(_) -> true, _ -> false }
+= ELitStr(s)
+
+pub verified def litBool(b: Bool): Expr
+    ensures r -> match r { ELitBool(v) -> v == b, _ -> false }
+= ELitBool(b)
+
+pub verified def litNull(): Expr
+    ensures r -> match r { ELitNull -> true, _ -> false }
+= ELitNull
+
+pub verified def rawExpr(sql: String): Expr
+    ensures r -> match r { ERaw(_) -> true, _ -> false }
+= ERaw(sql)
+
+pub verified def eq(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("=", a, b)
+
+pub verified def neq(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("<>", a, b)
+
+pub verified def lt(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("<", a, b)
+
+pub verified def lte(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("<=", a, b)
+
+pub verified def gt(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin(">", a, b)
+
+pub verified def gte(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin(">=", a, b)
+
+pub verified def and_(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("AND", a, b)
+
+pub verified def or_(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("OR", a, b)
+
+pub verified def not_(a: Expr): Expr
+    ensures r -> match r { EUnary(_, _) -> true, _ -> false }
+= EUnary("NOT", a)
+
+pub verified def isNull(a: Expr): Expr
+    ensures r -> match r { EPostfix(_, _) -> true, _ -> false }
+= EPostfix(a, "IS NULL")
+
+pub verified def isNotNull(a: Expr): Expr
+    ensures r -> match r { EPostfix(_, _) -> true, _ -> false }
+= EPostfix(a, "IS NOT NULL")
+
+pub verified def like(a: Expr, pattern: String): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("LIKE", a, ELitStr(pattern))
+
+pub verified def between(x: Expr, lo: Expr, hi: Expr): Expr
+    ensures r -> match r { EBetween(_, _, _) -> true, _ -> false }
+= EBetween(x, lo, hi)
+
+verified def mapStrLits(xs: List String): List Expr = match xs {
     Nil -> Nil,
     Cons(h, t) -> Cons(ELitStr(h), mapStrLits(t)),
 }
 
-def mapIntLits(xs: List Int64): List Expr = match xs {
+verified def mapIntLits(xs: List Int64): List Expr = match xs {
     Nil -> Nil,
     Cons(h, t) -> Cons(ELitInt(h), mapIntLits(t)),
 }
 
-pub def inStrs(x: Expr, vals: List String): Expr = EIn(x, mapStrLits(vals))
-pub def inInt64s(x: Expr, vals: List Int64): Expr = EIn(x, mapIntLits(vals))
+pub verified def inStrs(x: Expr, vals: List String): Expr
+    ensures r -> match r { EIn(_, _) -> true, _ -> false }
+= EIn(x, mapStrLits(vals))
 
-pub def add(a: Expr, b: Expr): Expr = EBin("+", a, b)
-pub def sub(a: Expr, b: Expr): Expr = EBin("-", a, b)
-pub def mul(a: Expr, b: Expr): Expr = EBin("*", a, b)
-pub def div(a: Expr, b: Expr): Expr = EBin("/", a, b)
-pub def neg(a: Expr): Expr = EUnary("-", a)
+pub verified def inInt64s(x: Expr, vals: List Int64): Expr
+    ensures r -> match r { EIn(_, _) -> true, _ -> false }
+= EIn(x, mapIntLits(vals))
 
-pub def asCol(e: Expr, alias: String): Expr = EAlias(e, alias)
-pub def fnCall(name: String, args: List Expr): Expr = EFn(name, args)
-pub def sum(e: Expr): Expr = EFn("SUM", [e])
-pub def avg(e: Expr): Expr = EFn("AVG", [e])
-pub def min_(e: Expr): Expr = EFn("MIN", [e])
-pub def max_(e: Expr): Expr = EFn("MAX", [e])
-pub def stddev(e: Expr): Expr = EFn("STDDEV_SAMP", [e])
-pub def median(e: Expr): Expr = EFn("MEDIAN", [e])
-pub def countAll(): Expr = ECountAll
-pub def countCol(e: Expr): Expr = EFn("COUNT", [e])
-pub def countDistinct(e: Expr): Expr = ECountDistinct(e)
-pub def coalesce(a: Expr, b: Expr): Expr = EFn("COALESCE", [a, b])
-pub def castFloat(e: Expr): Expr = ECast(e, "DOUBLE")
-pub def castInt64(e: Expr): Expr = ECast(e, "BIGINT")
-pub def castStr(e: Expr): Expr = ECast(e, "VARCHAR")
+pub verified def add(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("+", a, b)
 
-pub def overPartition(e: Expr, partitionCols: List String, orders: List OrderItem): Expr =
-    EOver(e, partitionCols, orders)
+pub verified def sub(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("-", a, b)
 
-pub def asc(e: Expr): OrderItem = OrderItem(e, Asc)
-pub def desc(e: Expr): OrderItem = OrderItem(e, Desc)
+pub verified def mul(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("*", a, b)
+
+pub verified def div(a: Expr, b: Expr): Expr
+    ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
+= EBin("/", a, b)
+
+pub verified def neg(a: Expr): Expr
+    ensures r -> match r { EUnary(_, _) -> true, _ -> false }
+= EUnary("-", a)
+
+pub verified def asCol(e: Expr, alias: String): Expr
+    ensures r -> match r { EAlias(_, _) -> true, _ -> false }
+= EAlias(e, alias)
+
+pub verified def fnCall(name: String, args: List Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn(name, args)
+
+pub verified def sum(e: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("SUM", [e])
+
+pub verified def avg(e: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("AVG", [e])
+
+pub verified def min_(e: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("MIN", [e])
+
+pub verified def max_(e: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("MAX", [e])
+
+pub verified def stddev(e: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("STDDEV_SAMP", [e])
+
+pub verified def median(e: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("MEDIAN", [e])
+
+pub verified def countAll(): Expr
+    ensures r -> match r { ECountAll -> true, _ -> false }
+= ECountAll
+
+pub verified def countCol(e: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("COUNT", [e])
+
+pub verified def countDistinct(e: Expr): Expr
+    ensures r -> match r { ECountDistinct(_) -> true, _ -> false }
+= ECountDistinct(e)
+
+pub verified def coalesce(a: Expr, b: Expr): Expr
+    ensures r -> match r { EFn(_, _) -> true, _ -> false }
+= EFn("COALESCE", [a, b])
+
+pub verified def castFloat(e: Expr): Expr
+    ensures r -> match r { ECast(_, _) -> true, _ -> false }
+= ECast(e, "DOUBLE")
+
+pub verified def castInt64(e: Expr): Expr
+    ensures r -> match r { ECast(_, _) -> true, _ -> false }
+= ECast(e, "BIGINT")
+
+pub verified def castStr(e: Expr): Expr
+    ensures r -> match r { ECast(_, _) -> true, _ -> false }
+= ECast(e, "VARCHAR")
+
+pub verified def overPartition(e: Expr, partitionCols: List String, orders: List OrderItem): Expr
+    ensures r -> match r { EOver(_, _, _) -> true, _ -> false }
+= EOver(e, partitionCols, orders)
+
+pub verified def asc(e: Expr): OrderItem
+    ensures r -> match r { OrderItem(_, Asc) -> true, _ -> false }
+= OrderItem(e, Asc)
+
+pub verified def desc(e: Expr): OrderItem
+    ensures r -> match r { OrderItem(_, Desc) -> true, _ -> false }
+= OrderItem(e, Desc)
 
 // ---- Query constructors & pipeline combinators ----
 
-def emptyQuery(src: Source): Query =
-    MkQuery {
-        source: src,
-        sourceAlias: None,
-        joins: Nil,
-        projections: Nil,
-        isDistinct: false,
-        whereExpr: None,
-        groupCols: Nil,
-        havingExpr: None,
-        orderItems: Nil,
-        limitOpt: None,
-        offsetOpt: None,
-    }
+verified def emptyQuery(src: Source): Query = MkQuery {
+    source: src,
+    sourceAlias: None,
+    joins: Nil,
+    projections: Nil,
+    isDistinct: false,
+    whereExpr: None,
+    groupCols: Nil,
+    havingExpr: None,
+    orderItems: Nil,
+    limitOpt: None,
+    offsetOpt: None,
+}
 
-pub def fromTable(name: String): Query = emptyQuery(SrcTable(name))
-pub def fromParquet(path: String): Query = emptyQuery(SrcParquet(path))
-pub def fromCsv(path: String): Query = emptyQuery(SrcCsv(path))
-pub def fromSubquery(sub: Query, alias: String): Query = emptyQuery(SrcSubquery(sub, alias))
+pub verified def fromTable(name: String): Query = emptyQuery(SrcTable(name))
 
-pub def asTable(alias: String): Query -> Query = (q: Query) ->
+pub verified def fromParquet(path: String): Query = emptyQuery(SrcParquet(path))
+
+pub verified def fromCsv(path: String): Query = emptyQuery(SrcCsv(path))
+
+pub verified def fromSubquery(sub: Query, alias: String): Query = emptyQuery(SrcSubquery(sub, alias))
+
+pub verified def asTable(alias: String): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: Some(alias),
@@ -234,7 +366,7 @@ pub def asTable(alias: String): Query -> Query = (q: Query) ->
         offsetOpt: q.offsetOpt,
     }
 
-pub def select(exprs: List Expr): Query -> Query = (q: Query) ->
+pub verified def select(exprs: List Expr): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: q.sourceAlias,
@@ -249,15 +381,15 @@ pub def select(exprs: List Expr): Query -> Query = (q: Query) ->
         offsetOpt: q.offsetOpt,
     }
 
-def mapColNames(names: List String): List Expr = match names {
+verified def mapColNames(names: List String): List Expr = match names {
     Nil -> Nil,
     Cons(h, t) -> Cons(ECol(h), mapColNames(t)),
 }
 
-pub def selectCols(names: List String): Query -> Query = (q: Query) ->
+pub verified def selectCols(names: List String): Query -> Query = (q: Query) ->
     select(mapColNames(names))(q)
 
-pub def distinct(): Query -> Query = (q: Query) ->
+pub verified def distinct(): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: q.sourceAlias,
@@ -273,7 +405,7 @@ pub def distinct(): Query -> Query = (q: Query) ->
     }
 
 // Multiple `filter` calls combine with AND.
-pub def filter(pred: Expr): Query -> Query = (q: Query) -> {
+pub verified def filter(pred: Expr): Query -> Query = (q: Query) -> {
     let nextWhere = match q.whereExpr {
         None -> Some(pred),
         Some(prev) -> Some(and_(prev, pred)),
@@ -293,7 +425,7 @@ pub def filter(pred: Expr): Query -> Query = (q: Query) -> {
     }
 }
 
-pub def groupBy(cols: List String): Query -> Query = (q: Query) ->
+pub verified def groupBy(cols: List String): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: q.sourceAlias,
@@ -308,7 +440,7 @@ pub def groupBy(cols: List String): Query -> Query = (q: Query) ->
         offsetOpt: q.offsetOpt,
     }
 
-pub def having(pred: Expr): Query -> Query = (q: Query) -> {
+pub verified def having(pred: Expr): Query -> Query = (q: Query) -> {
     let nextHaving = match q.havingExpr {
         None -> Some(pred),
         Some(prev) -> Some(and_(prev, pred)),
@@ -328,7 +460,7 @@ pub def having(pred: Expr): Query -> Query = (q: Query) -> {
     }
 }
 
-pub def orderBy(items: List OrderItem): Query -> Query = (q: Query) ->
+pub verified def orderBy(items: List OrderItem): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: q.sourceAlias,
@@ -343,10 +475,10 @@ pub def orderBy(items: List OrderItem): Query -> Query = (q: Query) ->
         offsetOpt: q.offsetOpt,
     }
 
-pub def orderByAsc(colName: String): Query -> Query = orderBy([OrderItem(ECol(colName), Asc)])
-pub def orderByDesc(colName: String): Query -> Query = orderBy([OrderItem(ECol(colName), Desc)])
+pub verified def orderByAsc(colName: String): Query -> Query = orderBy([OrderItem(ECol(colName), Asc)])
+pub verified def orderByDesc(colName: String): Query -> Query = orderBy([OrderItem(ECol(colName), Desc)])
 
-pub def limit(n: Int): Query -> Query = (q: Query) ->
+pub verified def limit(n: Int): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: q.sourceAlias,
@@ -361,7 +493,7 @@ pub def limit(n: Int): Query -> Query = (q: Query) ->
         offsetOpt: q.offsetOpt,
     }
 
-pub def offset(n: Int): Query -> Query = (q: Query) ->
+pub verified def offset(n: Int): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: q.sourceAlias,
@@ -376,7 +508,7 @@ pub def offset(n: Int): Query -> Query = (q: Query) ->
         offsetOpt: Some(n),
     }
 
-def addJoin(kind: JoinKind, src: Source, alias: Option String, onExpr: Expr): Query -> Query = (q: Query) ->
+verified def addJoin(kind: JoinKind, src: Source, alias: Option String, onExpr: Expr): Query -> Query = (q: Query) ->
     MkQuery {
         source: q.source,
         sourceAlias: q.sourceAlias,
@@ -391,41 +523,41 @@ def addJoin(kind: JoinKind, src: Source, alias: Option String, onExpr: Expr): Qu
         offsetOpt: q.offsetOpt,
     }
 
-pub def joinInner(table: String, onExpr: Expr): Query -> Query =
+pub verified def joinInner(table: String, onExpr: Expr): Query -> Query =
     addJoin(InnerJoin, SrcTable(table), None, onExpr)
 
-pub def joinLeft(table: String, onExpr: Expr): Query -> Query =
+pub verified def joinLeft(table: String, onExpr: Expr): Query -> Query =
     addJoin(LeftJoin, SrcTable(table), None, onExpr)
 
-pub def joinParquetLeft(path: String, alias: String, onExpr: Expr): Query -> Query =
+pub verified def joinParquetLeft(path: String, alias: String, onExpr: Expr): Query -> Query =
     addJoin(LeftJoin, SrcParquet(path), Some(alias), onExpr)
 
 // ---- SQL Rendering ----
 
-def renderExprList(xs: List Expr, sep: String): String = match xs {
+verified def renderExprList(xs: List Expr, sep: String): String = match xs {
     Nil -> "",
     Cons(h, Nil) -> renderExpr(h),
     Cons(h, t) -> renderExpr(h) + sep + renderExprList(t, sep),
 }
 
-def renderIdentList(xs: List String, sep: String): String = match xs {
+verified def renderIdentList(xs: List String, sep: String): String = match xs {
     Nil -> "",
     Cons(h, Nil) -> quoteIdent(h),
     Cons(h, t) -> quoteIdent(h) + sep + renderIdentList(t, sep),
 }
 
-def renderOrderItem(item: OrderItem): String = match item {
+verified def renderOrderItem(item: OrderItem): String = match item {
     OrderItem(e, Asc) -> renderExpr(e) + " ASC",
     OrderItem(e, Desc) -> renderExpr(e) + " DESC",
 }
 
-def renderOrderList(xs: List OrderItem): String = match xs {
+verified def renderOrderList(xs: List OrderItem): String = match xs {
     Nil -> "",
     Cons(h, Nil) -> renderOrderItem(h),
     Cons(h, t) -> renderOrderItem(h) + ", " + renderOrderList(t),
 }
 
-pub def renderExpr(e: Expr): String = match e {
+pub verified def renderExpr(e: Expr): String = match e {
     ECol(name) -> quoteIdent(name),
     EQualCol(tbl, name) -> quoteIdent(tbl) + "." + quoteIdent(name),
     ELitInt(n) -> i64ToStr(n),
@@ -457,21 +589,23 @@ pub def renderExpr(e: Expr): String = match e {
     ERaw(s) -> s,
 }
 
-def renderSource(src: Source): String = match src {
+verified def renderSource(src: Source): String = match src {
     SrcTable(name) -> quoteIdent(name),
     SrcParquet(path) -> "read_parquet(" + quoteStr(path) + ")",
     SrcCsv(path) -> "read_csv_auto(" + quoteStr(path) + ")",
     SrcSubquery(sub, alias) -> "(" + toSql(sub) + ") AS " + quoteIdent(alias),
 }
 
-def renderJoinKind(k: JoinKind): String = match k {
+verified def renderJoinKind(k: JoinKind): String
+    ensures r -> strLen(r) > 0
+= match k {
     InnerJoin -> " INNER JOIN ",
     LeftJoin -> " LEFT JOIN ",
     RightJoin -> " RIGHT JOIN ",
     FullJoin -> " FULL JOIN ",
 }
 
-def renderJoins(js: List JoinClause): String = match js {
+verified def renderJoins(js: List JoinClause): String = match js {
     Nil -> "",
     Cons(j, rest) -> {
         let aliasSql = match j.alias {
@@ -482,7 +616,9 @@ def renderJoins(js: List JoinClause): String = match js {
     },
 }
 
-pub def toSql(q: Query): String = {
+pub verified def toSql(q: Query): String
+    ensures r -> strLen(r) > 0
+= {
     let out = bufNew();
     bufPushStr(out, "SELECT ");
     if (q.isDistinct) bufPushStr(out, "DISTINCT ") else ();
@@ -521,7 +657,8 @@ pub def toSql(q: Query): String = {
         Some(off) -> { bufPushStr(out, " OFFSET "); bufPushStr(out, intToStr(off)) },
         None -> (),
     };
-    bufToString(out)
+    let res = bufToString(out);
+    if (strLen(res) > 0) res else "SELECT *"
 }
 
 pub def runQuery(conn: Connection, q: Query): Result QueryResult String =
