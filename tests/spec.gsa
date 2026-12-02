@@ -20,7 +20,7 @@ use duckdb.duckdb.{
 }
 use duckdb.dsl.{
     (|>),
-    col, litFloat, litStr, gt, eq, and_, isNotNull,
+    col, litFloat, litStr, gt, eq_, and_, isNotNull,
     avg, countAll, asCol,
     fromTable, fromParquet, select, filter, groupBy, orderByAsc, orderByDesc, limit,
     renderExpr, toSql, runQuery, writeQueryParquet
@@ -146,7 +146,7 @@ verified def verifyDslContractSql(): Bool
     ensures r -> r
 = {
     let q = fromTable("o\"rder")
-        |> filter(eq(col("sym"), litStr("O'Reilly")))
+        |> filter(eq_(col("sym"), litStr("O'Reilly")))
         |> select([col("sym")])
         |> limit(5);
     let q2 = fromTable("a\"b") |> select([litStr("a'b")]);
@@ -171,14 +171,14 @@ def testContractsRegression(): Result Void String = {
     assertTrue("verified DSL contract SQL", verifyDslContractSql())?;
     assertTrue("verified checkedColRows64 bounds (268435456, 2147483647, overflow)", verifyCheckedColRowsBounds())?;
     let q = fromTable("o\"rder")
-        |> filter(eq(col("sym"), litStr("O'Reilly")))
+        |> filter(eq_(col("sym"), litStr("O'Reilly")))
         |> select([col("sym")])
         |> limit(5);
     assertTrue(
         "DSL quoteIdent & quoteStr escaping",
         toSql(q) == "SELECT \"sym\" FROM \"o\"\"rder\" WHERE (\"sym\" = 'O''Reilly') LIMIT 5"
     )?;
-    let emptyLitQ = fromTable("") |> filter(eq(col(""), litStr(""))) |> select([col("")]);
+    let emptyLitQ = fromTable("") |> filter(eq_(col(""), litStr(""))) |> select([col("")]);
     assertTrue(
         "DSL empty string escaping",
         toSql(emptyLitQ) == "SELECT \"\" FROM \"\" WHERE (\"\" = '')"
@@ -188,7 +188,7 @@ def testContractsRegression(): Result Void String = {
     let bigStr = repeatStr("a'b\"c—中文", 9000);
     assertTrue("bigStr >= 100 KiB", strLen(bigStr) >= 102400)?;
     let bigDsl = fromTable(bigStr)
-        |> filter(eq(col(bigStr), litStr(bigStr)))
+        |> filter(eq_(col(bigStr), litStr(bigStr)))
         |> select([col(bigStr)]);
     let bigSql = toSql(bigDsl);
     assertTrue("100 KiB toSql length", strLen(bigSql) > strLen(bigStr) * 3)?;

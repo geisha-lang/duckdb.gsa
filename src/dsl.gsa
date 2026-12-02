@@ -165,7 +165,7 @@ pub verified def rawExpr(sql: String): Expr
     ensures r -> match r { ERaw(_) -> true, _ -> false }
 = ERaw(sql)
 
-pub verified def eq(a: Expr, b: Expr): Expr
+pub verified def eq_(a: Expr, b: Expr): Expr
     ensures r -> match r { EBin(_, _, _) -> true, _ -> false }
 = EBin("=", a, b)
 
