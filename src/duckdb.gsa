@@ -6,33 +6,53 @@ use std.result.{Result, Ok, Err}
 use std.buf.{StringBuf, bufNew, bufPushStr, bufPushByte, bufToString}
 use sys.io.eprintLn
 
-extern "exit" def c_duck_exit(code: Int): Void
+extern "exit" def c_raw_duck_exit(code: Int32): Void
+def c_duck_exit(code: Int): Void = c_raw_duck_exit(intToI32(code))
 
 extern "gs_duck_open" def c_duck_open(path: String): Int64
-extern "gs_duck_close" def c_duck_close(db: Int64): Int
+extern "gs_duck_close" def c_raw_duck_close(db: Int64): Int32
 extern "gs_duck_connect" def c_duck_connect(db: Int64): Int64
-extern "gs_duck_disconnect" def c_duck_disconnect(conn: Int64): Int
+extern "gs_duck_disconnect" def c_raw_duck_disconnect(conn: Int64): Int32
 extern "gs_duck_query" def c_duck_query(conn: Int64, sql: String): Int64
 extern "gs_duck_prepare" def c_duck_prepare(conn: Int64, sql: String): Int64
-extern "gs_duck_bind_i64" def c_duck_bind_i64(stmt: Int64, idx: Int, val: Int64): Int
-extern "gs_duck_bind_f64" def c_duck_bind_f64(stmt: Int64, idx: Int, val: Float): Int
-extern "gs_duck_bind_str" def c_duck_bind_str(stmt: Int64, idx: Int, val: String): Int
-extern "gs_duck_bind_bool" def c_duck_bind_bool(stmt: Int64, idx: Int, val: Int): Int
-extern "gs_duck_bind_null" def c_duck_bind_null(stmt: Int64, idx: Int): Int
+extern "gs_duck_bind_i64" def c_raw_duck_bind_i64(stmt: Int64, idx: Int32, val: Int64): Int32
+extern "gs_duck_bind_f64" def c_raw_duck_bind_f64(stmt: Int64, idx: Int32, val: Float): Int32
+extern "gs_duck_bind_str" def c_raw_duck_bind_str(stmt: Int64, idx: Int32, val: String): Int32
+extern "gs_duck_bind_bool" def c_raw_duck_bind_bool(stmt: Int64, idx: Int32, val: Int32): Int32
+extern "gs_duck_bind_null" def c_raw_duck_bind_null(stmt: Int64, idx: Int32): Int32
 extern "gs_duck_exec_prepared" def c_duck_exec_prepared(stmt: Int64): Int64
-extern "gs_duck_destroy_prepare" def c_duck_destroy_prepare(stmt: Int64): Int
-extern "gs_duck_res_close" def c_duck_res_close(res: Int64): Int
+extern "gs_duck_destroy_prepare" def c_raw_duck_destroy_prepare(stmt: Int64): Int32
+extern "gs_duck_res_close" def c_raw_duck_res_close(res: Int64): Int32
 extern "gs_duck_res_row_count" def c_duck_res_row_count(res: Int64): Int64
-extern "gs_duck_res_col_count" def c_duck_res_col_count(res: Int64): Int
-extern "gs_duck_res_col_name" def c_duck_res_col_name(res: Int64, col: Int): String
-extern "gs_duck_res_col_kind" def c_duck_res_col_kind(res: Int64, col: Int): Int
-extern "gs_duck_res_is_null" def c_duck_res_is_null(res: Int64, col: Int, row: Int64): Int
-extern "gs_duck_res_get_i64" def c_duck_res_get_i64(res: Int64, col: Int, row: Int64): Int64
-extern "gs_duck_res_get_f64" def c_duck_res_get_f64(res: Int64, col: Int, row: Int64): Float
-extern "gs_duck_res_get_str" def c_duck_res_get_str(res: Int64, col: Int, row: Int64): String
-extern "gs_duck_res_copy_f64" def c_duck_res_copy_f64(res: Int64, col: Int, dst: Ptr, maxRows: Int64): Int64
-extern "gs_duck_res_copy_i64" def c_duck_res_copy_i64(res: Int64, col: Int, dst: Ptr, maxRows: Int64): Int64
+extern "gs_duck_res_col_count" def c_raw_duck_res_col_count(res: Int64): Int32
+extern "gs_duck_res_col_name" def c_raw_duck_res_col_name(res: Int64, col: Int32): String
+extern "gs_duck_res_col_kind" def c_raw_duck_res_col_kind(res: Int64, col: Int32): Int32
+extern "gs_duck_res_is_null" def c_raw_duck_res_is_null(res: Int64, col: Int32, row: Int64): Int32
+extern "gs_duck_res_get_i64" def c_raw_duck_res_get_i64(res: Int64, col: Int32, row: Int64): Int64
+extern "gs_duck_res_get_f64" def c_raw_duck_res_get_f64(res: Int64, col: Int32, row: Int64): Float
+extern "gs_duck_res_get_str" def c_raw_duck_res_get_str(res: Int64, col: Int32, row: Int64): String
+extern "gs_duck_res_copy_f64" def c_raw_duck_res_copy_f64(res: Int64, col: Int32, dst: Ptr, maxRows: Int64): Int64
+extern "gs_duck_res_copy_i64" def c_raw_duck_res_copy_i64(res: Int64, col: Int32, dst: Ptr, maxRows: Int64): Int64
 extern "gs_duck_last_error" def c_duck_last_error(): String
+
+def c_duck_close(db: Int64): Int = i32ToInt(c_raw_duck_close(db))
+def c_duck_disconnect(conn: Int64): Int = i32ToInt(c_raw_duck_disconnect(conn))
+def c_duck_bind_i64(stmt: Int64, idx: Int, val: Int64): Int = i32ToInt(c_raw_duck_bind_i64(stmt, intToI32(idx), val))
+def c_duck_bind_f64(stmt: Int64, idx: Int, val: Float): Int = i32ToInt(c_raw_duck_bind_f64(stmt, intToI32(idx), val))
+def c_duck_bind_str(stmt: Int64, idx: Int, val: String): Int = i32ToInt(c_raw_duck_bind_str(stmt, intToI32(idx), val))
+def c_duck_bind_bool(stmt: Int64, idx: Int, val: Int): Int = i32ToInt(c_raw_duck_bind_bool(stmt, intToI32(idx), intToI32(val)))
+def c_duck_bind_null(stmt: Int64, idx: Int): Int = i32ToInt(c_raw_duck_bind_null(stmt, intToI32(idx)))
+def c_duck_destroy_prepare(stmt: Int64): Int = i32ToInt(c_raw_duck_destroy_prepare(stmt))
+def c_duck_res_close(res: Int64): Int = i32ToInt(c_raw_duck_res_close(res))
+def c_duck_res_col_count(res: Int64): Int = i32ToInt(c_raw_duck_res_col_count(res))
+def c_duck_res_col_name(res: Int64, col: Int): String = c_raw_duck_res_col_name(res, intToI32(col))
+def c_duck_res_col_kind(res: Int64, col: Int): Int = i32ToInt(c_raw_duck_res_col_kind(res, intToI32(col)))
+def c_duck_res_is_null(res: Int64, col: Int, row: Int64): Int = i32ToInt(c_raw_duck_res_is_null(res, intToI32(col), row))
+def c_duck_res_get_i64(res: Int64, col: Int, row: Int64): Int64 = c_raw_duck_res_get_i64(res, intToI32(col), row)
+def c_duck_res_get_f64(res: Int64, col: Int, row: Int64): Float = c_raw_duck_res_get_f64(res, intToI32(col), row)
+def c_duck_res_get_str(res: Int64, col: Int, row: Int64): String = c_raw_duck_res_get_str(res, intToI32(col), row)
+def c_duck_res_copy_f64(res: Int64, col: Int, dst: Ptr, maxRows: Int64): Int64 = c_raw_duck_res_copy_f64(res, intToI32(col), dst, maxRows)
+def c_duck_res_copy_i64(res: Int64, col: Int, dst: Ptr, maxRows: Int64): Int64 = c_raw_duck_res_copy_i64(res, intToI32(col), dst, maxRows)
 
 pub data Database { Database(Int64) }
 pub data Connection { Connection(Int64) }
