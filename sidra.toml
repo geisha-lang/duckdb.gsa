@@ -1,10 +1,10 @@
 name = "duckdb"
-version = "0.1.0"
+version = "0.2.0"
 src_dir = "src"
-tests = ["tests/spec.gsa"]
+tests = ["tests/spec.sdr"]
 
 [target.native]
-c_sources = ["native/gs_duckdb.c"]
+c_sources = ["native/sdr_duckdb.c"]
 
 [[target.native.when]]
 os = "macos"

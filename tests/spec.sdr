@@ -1,4 +1,4 @@
-// Verification suite for `geisha-duckdb` (`tests/spec.gsa`).
+// Verification suite for `sidra-duckdb` (`tests/spec.sdr`).
 
 use std.result.{Result, Ok, Err}
 use std.buf.{bufNew, bufPushStr, bufToString}
@@ -73,7 +73,7 @@ def testSqlAndPrepared(): Result Void String = {
     assertTrue("closes len == 3", arrayLen(closes) == 3)?;
     assertTrue("bulk float col[0]", approxEq(arrayGet(closes, 0), 95000.5, 1.0e-9))?;
     assertTrue("bulk float col[1]", approxEq(arrayGet(closes, 1), 3200.25, 1.0e-9))?;
-    // NULL -> NaN (in Geisha `==` is ordered `fcmp oeq`, so `!(v == v)` tests NaN)
+    // NULL -> NaN (in Sidra `==` is ordered `fcmp oeq`, so `!(v == v)` tests NaN)
     let nanVal = arrayGet(closes, 2);
     assertTrue("bulk float col[2] is NaN", !(nanVal == nanVal))?;
 
@@ -106,7 +106,7 @@ def testSqlAndPrepared(): Result Void String = {
     closeResult(res);
 
     // Parquet round-trip + Query DSL (zero raw SQL!)
-    let pqPath = "/tmp/geisha_duckdb_test_prices.parquet";
+    let pqPath = "/tmp/sidra_duckdb_test_prices.parquet";
     let exportQ = fromTable("prices")
         |> select([col("ts"), col("sym"), col("close")])
         |> orderByAsc("ts");
@@ -213,13 +213,13 @@ def testContractsRegression(): Result Void String = {
 }
 
 def main(): Void = {
-    printLn("Running geisha-duckdb test suite...");
+    printLn("Running sidra-duckdb test suite...");
     match testContractsRegression() {
         Err(e) -> { eprintLn("FAIL: " + e); exit(1) },
         Ok(_) -> (),
     };
     match testSqlAndPrepared() {
         Err(e) -> { eprintLn("FAIL: " + e); exit(1) },
-        Ok(_) -> printLn("geisha-duckdb: all tests passed!"),
+        Ok(_) -> printLn("sidra-duckdb: all tests passed!"),
     }
 }
