@@ -1,4 +1,4 @@
 build/
 *.ll
 *.o
-geisha.local.toml
+sidra.local.toml
